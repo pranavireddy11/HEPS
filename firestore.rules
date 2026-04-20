@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    function getRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    
+    function isCaregiver() {
+      return getRole() == 'caregiver';
+    }
+    
+    function isPediatrician() {
+      return getRole() == 'pediatrician';
+    }
+
+    // User profiles
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(userId);
+    }
+
+    // Children profiles
+    match /children/{childId} {
+      allow read: if isSignedIn() && (isOwner(resource.data.caregiverId) || isPediatrician());
+      allow create: if isSignedIn() && isCaregiver() && request.resource.data.caregiverId == request.auth.uid;
+      allow update, delete: if isSignedIn() && isOwner(resource.data.caregiverId);
+    }
+
+    // Meals logging
+    match /meals/{mealId} {
+      allow read: if isSignedIn() && (
+        isOwner(get(/databases/$(database)/documents/children/$(resource.data.childId)).data.caregiverId) || 
+        isPediatrician()
+      );
+      allow create, update, delete: if isSignedIn() && isCaregiver() && 
+        isOwner(get(/databases/$(database)/documents/children/$(request.resource.data.childId)).data.caregiverId);
+    }
+
+    // Appointments
+    match /appointments/{apptId} {
+      allow read: if isSignedIn() && (
+        isOwner(get(/databases/$(database)/documents/children/$(resource.data.childId)).data.caregiverId) || 
+        isOwner(resource.data.doctorId)
+      );
+      allow create: if isSignedIn();
+      allow update, delete: if isSignedIn() && (
+        isOwner(get(/databases/$(database)/documents/children/$(resource.data.childId)).data.caregiverId) || 
+        isOwner(resource.data.doctorId)
+      );
+    }
+
+    // Notifications
+    match /notifications/{notifId} {
+      allow read, update, delete: if isSignedIn() && isOwner(resource.data.userId);
+      allow create: if isSignedIn(); // System or doctors can create notifications
+    }
+  }
+}
